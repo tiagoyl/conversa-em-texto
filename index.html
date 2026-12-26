@@ -515,6 +515,7 @@ const RANGE_HELP = {
   wide: 'Tenta pegar todas as vozes do ambiente, mesmo as distantes. Pode trazer a conversa dos outros.'
 };
 const UNSURE = 0.6;   // abaixo disso a palavra aparece marcada como duvidosa
+const PAUSE_MS = 1200;   // modo Simples: silêncio a partir do qual a fala seguinte abre um parágrafo novo
 
 /* ---------- Ajustes guardados no aparelho ---------- */
 // mode: 'manual' = modo Simples (reconhecimento do navegador); 'auto' = modo Vozes (Deepgram).
@@ -539,6 +540,7 @@ const state = {
   want: false,       // a escuta está ligada (ou tentando ligar)
   byUser: false,     // a última tentativa de ligar veio de um toque
   needTap: false,    // o navegador exigiu um toque para liberar o microfone
+  breakNext: false,  // modo Simples: houve uma pausa, a próxima fala abre um parágrafo novo
   autoPeople: 0,     // quantas vozes o modo Vozes já encontrou
   started: false,    // já apareceu alguma fala nesta sessão
   pinned: true
@@ -613,7 +615,7 @@ function fmtTime(t) {
   try { return new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); }
   catch (_) { return ''; }
 }
-function turnEl(seg, pending) {
+function turnEl(seg, pending, noTime) {
   const a = document.createElement('article');
   a.className = 'turn sp-' + colorOf(seg.sp) + (pending ? ' pending' : '');
   const who = document.createElement('div');
@@ -625,7 +627,7 @@ function turnEl(seg, pending) {
     n.textContent = nameOf(seg.sp);
     who.append(n);
   }
-  if (seg.t) {
+  if (seg.t && !noTime) {
     const tm = document.createElement('time');
     tm.textContent = fmtTime(seg.t);
     who.append(tm);
@@ -639,7 +641,13 @@ function turnEl(seg, pending) {
 function lastSeg() { return state.segments[state.segments.length - 1]; }
 function canAppend(sp, now) {
   const last = lastSeg();
-  return !!last && last.sp === sp && now - last.t2 < 8000 && last.text.length < 500;
+  if (!last || last.sp !== sp || last.text.length >= 500) return false;
+  if (sp === SOLO) return !state.breakNext;     // modo Simples: parágrafo novo só depois de uma pausa
+  return now - last.t2 < 8000;
+}
+// No modo Simples, parágrafos seguidos dentro do mesmo minuto não repetem a hora.
+function sameMinute(prev, seg) {
+  return !!prev && prev.sp === SOLO && seg.sp === SOLO && fmtTime(prev.t) === fmtTime(seg.t);
 }
 function commit(sp, content, now) {
   const runs = toRuns(content);
@@ -656,10 +664,11 @@ function commit(sp, content, now) {
     const seg = { sp, runs: [], text: '', t: now, t2: now };
     pushRuns(seg.runs, runs);
     seg.text = runsText(seg.runs);
-    seg.el = turnEl(seg, false);
+    seg.el = turnEl(seg, false, sameMinute(lastSeg(), seg));
     state.segments.push(seg);
     el.list.append(seg.el);
   }
+  if (sp === SOLO) state.breakNext = false;
   noteSpeaker(sp);
   renderLive();
 }
@@ -684,7 +693,8 @@ function renderLive() {
       s.textContent = ' ' + part.text;
       anchorP.append(s);
     } else {
-      const t = turnEl({ sp: part.sp, runs: [], t: now }, true);
+      const ghost = { sp: part.sp, runs: [], t: now };
+      const t = turnEl(ghost, true, sameMinute(last, ghost));
       s.textContent = part.text;
       anchorP = t.querySelector('p');
       anchorP.append(s);
@@ -710,9 +720,11 @@ function refreshEmpty() {
 }
 function renderAll() {
   el.list.replaceChildren();
+  let prev = null;
   for (const seg of state.segments) {
-    seg.el = turnEl(seg, false);
+    seg.el = turnEl(seg, false, sameMinute(prev, seg));
     el.list.append(seg.el);
+    prev = seg;
   }
   renderLive();
 }
@@ -805,7 +817,7 @@ document.addEventListener('click', () => {
 /* ====================================================================
    Modo Simples: reconhecimento de fala do próprio navegador
    ==================================================================== */
-const speech = { rec: null, sess: null, timer: null, quick: 0 };
+const speech = { rec: null, sess: null, timer: null, quick: 0, heardAt: 0 };
 
 function tidy(t) {
   t = (t || '').replace(/\s+/g, ' ').trim();
@@ -847,18 +859,25 @@ function collapse(results) {
   return out;
 }
 function handleResults(results, from, sess) {
+  const now = Date.now();
+  const hadPending = !!sess.pending;     // já havia uma frase em andamento na tela
+  // Fala nova depois de um silêncio: o texto começa em um parágrafo novo.
+  if (!hadPending && now - speech.heardAt >= PAUSE_MS) state.breakNext = true;
+  let fresh;
   if (IS_ANDROID) {
     const list = collapse(results);
     while (sess.committed < list.length - 1) commit(SOLO, tidy(list[sess.committed++]));
     sess.pending = list.length > sess.committed ? list[list.length - 1] : '';
     const lastR = results.length ? results[results.length - 1] : null;
     sess.conf = (lastR && lastR[0] && lastR[0].confidence) || 0;
+    fresh = !!sess.pending && !(hadPending && lastR && lastR.isFinal);
   } else {
-    let interim = '';
+    let interim = '', finals = 0;
     for (let i = from; i < results.length; i++) {
       const r = results[i];
       const t = (r[0] && r[0].transcript) || '';
       if (r.isFinal) {
+        finals++;
         const c = srContent(t, r[0] ? r[0].confidence : 0);
         if (c) commit(SOLO, c);
       } else {
@@ -867,7 +886,11 @@ function handleResults(results, from, sess) {
     }
     sess.pending = interim.replace(/\s+/g, ' ').trim();
     sess.conf = 0;
+    fresh = !!sess.pending || (finals > 0 && !hadPending);
   }
+  // O silêncio é contado a partir da última palavra nova. A confirmação de uma
+  // frase que já estava na tela chega com atraso e não entra nessa conta.
+  if (fresh) speech.heardAt = now;
   setLive(sess.pending ? [{ sp: SOLO, text: sess.pending }] : []);
 }
 
