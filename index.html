@@ -1,0 +1,1633 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conversa em texto</title>
+<meta name="claude:search" content="Aplicativo de legenda ao vivo que ouve o microfone e mostra em letras grandes o que está sendo dito. Ele começa a ouvir ao ser aberto e a pessoa lê a conversa na tela, com a opção de mostrar cada voz em uma cor diferente, como em um bate-papo. Tela simples de alto contraste, com fundo claro ou escuro e tamanho de texto ajustável. Também chamado de transcrição ao vivo, fala para texto ou live caption.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Conversa em texto">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Layout: faixa fina de título, conversa rolando no meio em letras grandes,
+     botão largo de Ouvir embaixo, ao alcance do polegar.
+     Cores das vozes seguem a convenção de legendas de TV: amarelo, ciano, verde. */
+  --bg: #f2f4f6;
+  --surface: #ffffff;
+  --ink: #0e1318;
+  --muted: #55616c;
+  --line: #cdd5dc;
+  --action: #0a57c2;
+  --action-ink: #ffffff;
+  --live: #c81e1e;
+  --live-ink: #ffffff;
+  --sp1: #855000;
+  --sp2: #00628a;
+  --sp3: #1b6a2b;
+  --sp4: #a1205d;
+  --sp5: #5a3fc0;
+  --sp6: #a34200;
+  --font-display: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+  --text: 28px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #07090c;
+    --surface: #13171c;
+    --ink: #f5f7f9;
+    --muted: #9da9b4;
+    --line: #2c343c;
+    --action: #74b4ff;
+    --action-ink: #04121f;
+    --live: #ff7164;
+    --live-ink: #1c0503;
+    --sp1: #ffd84d;
+    --sp2: #62d6ff;
+    --sp3: #7fe38e;
+    --sp4: #ff9cc3;
+    --sp5: #c6b4ff;
+    --sp6: #ffad6b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #07090c;
+  --surface: #13171c;
+  --ink: #f5f7f9;
+  --muted: #9da9b4;
+  --line: #2c343c;
+  --action: #74b4ff;
+  --action-ink: #04121f;
+  --live: #ff7164;
+  --live-ink: #1c0503;
+  --sp1: #ffd84d;
+  --sp2: #62d6ff;
+  --sp3: #7fe38e;
+  --sp4: #ff9cc3;
+  --sp5: #c6b4ff;
+  --sp6: #ffad6b;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.4;
+  display: flex;
+  flex-direction: column;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
+
+/* Título */
+claude-header {
+  --claude-background: var(--bg);
+  --claude-color: var(--ink);
+  --claude-font-family: var(--font-body);
+  --claude-height: 36px;
+  flex: none;
+}
+claude-header:not(:defined) {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 16px;
+}
+.brand { display: flex; align-items: center; gap: 12px; font-size: 14px; min-width: 0; }
+claude-header:defined .brand { padding-left: 8px; }
+.brand-name { font-family: var(--font-display); font-weight: 700; white-space: nowrap; }
+.status { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+.status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.status[data-state="on"] { color: var(--live); font-weight: 700; }
+.status[data-state="on"]::before { animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+
+/* Cores das vozes (0 = fala sem pessoa identificada) */
+.sp-0 { --c: var(--ink); }
+.sp-1 { --c: var(--sp1); } .sp-2 { --c: var(--sp2); } .sp-3 { --c: var(--sp3); }
+.sp-4 { --c: var(--sp4); } .sp-5 { --c: var(--sp5); } .sp-6 { --c: var(--sp6); }
+.turn.sp-0 { border-left-color: var(--line); }
+
+/* Conversa */
+.stage { flex: 1; min-height: 0; position: relative; display: flex; }
+.scroller {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 16px 28px;
+  font-size: var(--text);
+}
+.col { width: 100%; max-width: 62ch; margin: 0 auto; }
+.col, .stack { display: flex; flex-direction: column; gap: .55em; }
+.turn {
+  border-left: .18em solid var(--c);
+  padding: .02em 0 .08em .5em;
+  display: flex;
+  flex-direction: column;
+  gap: .08em;
+}
+.turn.pending { border-left-style: dotted; }
+.who { display: flex; align-items: baseline; gap: .7em; font-size: max(14px, .5em); font-weight: 700; color: var(--c); }
+.who time { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.turn p { margin: 0; line-height: 1.28; color: var(--c); overflow-wrap: anywhere; }
+.interim { opacity: .62; }
+.unsure { text-decoration: underline dotted; text-decoration-thickness: .07em; text-underline-offset: .2em; opacity: .78; }
+.example-tag {
+  align-self: flex-start;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 2px 8px;
+}
+.example-help, .hint { margin: .5em 0 0; font-size: max(17px, .62em); line-height: 1.4; color: var(--muted); }
+.example-help strong { color: var(--ink); }
+.hint { margin: 0; }
+.to-end {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 2px solid var(--line);
+  background: var(--surface);
+  font-weight: 700;
+  font-size: 17px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .25);
+}
+
+/* Aviso */
+.notice {
+  flex: none;
+  margin: 0 12px 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 2px solid var(--live);
+  font-size: 18px;
+  line-height: 1.35;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  align-items: center;
+}
+.notice[data-kind="info"] { border-color: var(--line); }
+.notice .txt { flex: 1 1 220px; }
+.notice button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 2px solid var(--line);
+  background: transparent;
+  font-weight: 700;
+}
+.notice #noticeAction { border-color: var(--action); color: var(--action); }
+
+/* Rodapé em uma linha: modo, abrangência, ajustes e limpar */
+.bar {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 8px max(8px, env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.meter { position: absolute; left: 0; right: 0; top: -3px; height: 5px; pointer-events: none; }
+.meter span { display: block; height: 100%; width: 0; background: var(--live); border-radius: 0 3px 3px 0; transition: width .1s linear; }
+.qgroup { flex: 1 1 auto; min-width: 0; max-width: 300px; display: flex; flex-direction: column; gap: 3px; }
+.qlabel { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.qseg { display: flex; border: 2px solid var(--line); border-radius: 10px; overflow: hidden; }
+.qseg button {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  border-left: 2px solid var(--line);
+  background: transparent;
+  font-weight: 700;
+  font-size: clamp(12px, 3.5vw, 15px);
+  white-space: nowrap;
+}
+.qseg button:first-child { border-left: 0; }
+.qseg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.qseg button:focus-visible { outline-offset: -4px; }
+.tool {
+  flex: none;
+  width: 46px;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 11px;
+}
+.tool svg { width: 24px; height: 24px; }
+
+/* Ajustes */
+dialog {
+  border: 0;
+  padding: 0;
+  background: var(--surface);
+  color: var(--ink);
+  width: min(560px, 100%);
+  max-width: 100%;
+  max-height: calc(100% - 24px);
+  margin: auto auto 0;
+  border-radius: 18px 18px 0 0;
+  overflow: hidden;
+}
+dialog[open] { display: flex; flex-direction: column; }
+dialog::backdrop { background: rgba(0, 0, 0, .6); }
+@media (min-width: 640px) {
+  dialog { margin: auto; border-radius: 18px; max-height: calc(100% - 48px); }
+}
+.sheet-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.sheet-head h2 { margin: 0; font-family: var(--font-display); font-size: 22px; }
+.sheet-body { overflow-y: auto; padding: 4px 16px 24px; display: flex; flex-direction: column; }
+.set { padding: 16px 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.set h3 { margin: 0; font-size: 18px; text-wrap: balance; }
+.btn {
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 2px solid var(--line);
+  background: transparent;
+  font-weight: 700;
+  font-size: 18px;
+}
+.btn.primary { background: var(--action); border-color: var(--action); color: var(--action-ink); }
+.stepper { display: flex; align-items: center; gap: 12px; }
+.stepper .btn { width: 72px; font-size: 22px; flex: none; }
+.size-preview { flex: 1; min-width: 0; text-align: center; font-size: var(--text); line-height: 1.1; white-space: nowrap; overflow: hidden; }
+.seg { display: flex; gap: 8px; flex-wrap: wrap; }
+.seg label { flex: 1 1 88px; position: relative; }
+.seg input, .opt input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 48px; padding: 0 6px;
+  border: 2px solid var(--line); border-radius: 10px;
+  font-weight: 700; font-size: 17px; cursor: pointer;
+}
+.seg input:checked + span { border-color: var(--action); background: var(--action); color: var(--action-ink); }
+.seg input:focus-visible + span, .opt input:focus-visible + span { outline: 3px solid var(--action); outline-offset: 2px; }
+.opt { position: relative; display: block; }
+.opt span {
+  display: block; padding: 12px 14px;
+  border: 2px solid var(--line); border-radius: 10px;
+  font-size: 17px; line-height: 1.35; cursor: pointer;
+}
+.opt span strong { display: block; font-size: 18px; }
+.opt input:checked + span { border-color: var(--action); box-shadow: inset 0 0 0 1px var(--action); }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label { font-size: 16px; font-weight: 700; }
+.input {
+  min-height: 48px; padding: 0 12px;
+  border: 2px solid var(--line); border-radius: 10px;
+  background: var(--bg); font-size: 18px; width: 100%;
+}
+textarea.input { min-height: 96px; padding: 10px 12px; line-height: 1.35; resize: vertical; }
+.field label:not(:first-child) { margin-top: 10px; }
+.help { margin: 0; font-size: 15px; line-height: 1.4; color: var(--muted); }
+.help a { color: var(--action); }
+.help.warn { color: var(--ink); border-left: 4px solid var(--live); padding-left: 10px; }
+.name-row { display: flex; align-items: center; gap: 10px; }
+.name-row .dot { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--c); }
+.row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.fine { margin: 16px 0 0; font-size: 14px; line-height: 1.45; color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .status::before { animation: none !important; }
+  .meter span { transition: none; }
+}
+</style>
+</head>
+<body>
+
+<claude-header>
+  <div class="brand">
+    <span class="brand-name">Conversa em texto</span>
+    <span class="status" id="status" data-state="off" role="status" aria-live="polite">Parado</span>
+  </div>
+</claude-header>
+
+<div class="stage">
+  <main class="scroller" id="scroller" tabindex="0" aria-label="Conversa">
+    <div class="col">
+      <section class="stack" id="example" aria-label="Exemplo de conversa">
+        <p class="example-tag">Exemplo</p>
+        <div class="stack" id="exampleLines"></div>
+        <p class="example-help">O aplicativo ouve sempre que está aberto. O que for dito perto do celular aparece aqui em texto.</p>
+      </section>
+      <p class="hint" id="hint" hidden>Ouvindo. Fale perto do celular.</p>
+      <div class="stack" id="list"></div>
+    </div>
+  </main>
+  <button class="to-end" id="btnEnd" type="button" hidden>↓ Ir para o fim</button>
+</div>
+
+<div class="notice" id="notice" role="alert" hidden>
+  <span class="txt" id="noticeText"></span>
+  <button id="noticeAction" type="button" hidden></button>
+  <button id="noticeClose" type="button">Fechar</button>
+</div>
+
+<footer class="bar">
+  <div class="meter" id="meter" aria-hidden="true" hidden><span id="meterBar"></span></div>
+  <div class="qgroup">
+    <span class="qlabel" id="qModeLabel">Modo</span>
+    <div class="qseg" role="group" aria-labelledby="qModeLabel">
+      <button type="button" id="qModeManual" data-mode="manual" aria-pressed="true">Simples</button>
+      <button type="button" id="qModeAuto" data-mode="auto" aria-pressed="false">Vozes</button>
+    </div>
+  </div>
+  <div class="qgroup">
+    <span class="qlabel" id="qRangeLabel">Abrangência</span>
+    <div class="qseg" role="group" aria-labelledby="qRangeLabel">
+      <button type="button" id="qRangeNear" data-range="near" aria-pressed="false">Perto</button>
+      <button type="button" id="qRangeNormal" data-range="normal" aria-pressed="true">Normal</button>
+      <button type="button" id="qRangeWide" data-range="wide" aria-pressed="false">Tudo</button>
+    </div>
+  </div>
+  <button class="tool" id="btnSettings" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+    <span>Ajustes</span>
+  </button>
+  <button class="tool" id="btnClear" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>
+    <span>Limpar</span>
+  </button>
+</footer>
+
+<dialog id="settings" aria-labelledby="setTitle">
+  <div class="sheet-head">
+    <h2 id="setTitle">Ajustes</h2>
+    <button class="btn primary" id="btnDone" type="button">Pronto</button>
+  </div>
+  <div class="sheet-body">
+    <section class="set">
+      <h3>Tamanho do texto</h3>
+      <div class="stepper">
+        <button class="btn" id="btnSmaller" type="button" aria-label="Diminuir o texto">A−</button>
+        <output class="size-preview" id="sizeOut" aria-live="polite">Bom dia</output>
+        <button class="btn" id="btnBigger" type="button" aria-label="Aumentar o texto">A+</button>
+      </div>
+    </section>
+
+    <section class="set">
+      <h3>Abrangência da escuta</h3>
+      <div class="seg" role="radiogroup" aria-label="Abrangência da escuta">
+        <label><input type="radio" name="range" id="rangeNear" value="near"><span>Perto</span></label>
+        <label><input type="radio" name="range" id="rangeNormal" value="normal"><span>Normal</span></label>
+        <label><input type="radio" name="range" id="rangeWide" value="wide"><span>Tudo</span></label>
+      </div>
+      <p class="help" id="rangeHelp"></p>
+      <p class="help warn" id="rangeManualNote" hidden>No modo Simples este ajuste tem pouco efeito, porque o navegador não deixa controlar o microfone. Ele funciona por completo no modo Vozes.</p>
+    </section>
+
+    <section class="set">
+      <h3>Fundo da tela</h3>
+      <div class="seg" role="radiogroup" aria-label="Fundo da tela">
+        <label><input type="radio" name="theme" id="themeAuto" value="auto"><span>Automático</span></label>
+        <label><input type="radio" name="theme" id="themeDark" value="dark"><span>Escuro</span></label>
+        <label><input type="radio" name="theme" id="themeLight" value="light"><span>Claro</span></label>
+      </div>
+    </section>
+
+    <section class="set">
+      <h3>Modo</h3>
+      <label class="opt"><input type="radio" name="mode" id="modeManual" value="manual"><span><strong>Simples</strong>Texto em uma cor só, pelo reconhecimento do próprio navegador. Grátis, sem cadastro.</span></label>
+      <label class="opt"><input type="radio" name="mode" id="modeAuto" value="auto"><span><strong>Vozes</strong>Cada voz em uma cor e melhor entendimento em lugar barulhento. Precisa de uma chave do serviço Deepgram.</span></label>
+      <div class="field" id="autoBox" hidden>
+        <label for="dgKey">Chave do Deepgram</label>
+        <input class="input" id="dgKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Cole a chave aqui">
+        <p class="help">Crie uma conta em <a href="https://console.deepgram.com" target="_blank" rel="noopener">console.deepgram.com</a>, gere uma chave (API key) e cole aqui. A chave fica guardada só neste aparelho. Neste modo o som do microfone é enviado ao Deepgram para virar texto durante todo o tempo em que o aplicativo fica aberto na tela, e esse tempo conta no consumo.</p>
+        <p class="help warn" id="claudeWarn" hidden>Aberto por dentro do Claude, este modo não consegue conectar. Ele funciona quando a página está hospedada em um endereço próprio.</p>
+        <label for="micSel">Microfone</label>
+        <select class="input" id="micSel"><option value="">Padrão do aparelho</option></select>
+        <p class="help">Um microfone de lapela ou direcional, perto de quem fala, é o que mais melhora o resultado em lugar barulhento.</p>
+        <p class="help" id="micNote">Os outros microfones aparecem nesta lista depois da primeira vez que você tocar em Ouvir neste modo.</p>
+        <label for="terms">Nomes e palavras importantes</label>
+        <textarea class="input" id="terms" rows="3" autocomplete="off" spellcheck="false" placeholder="Um por linha. Ex.: Dona Lourdes, Dr. Anselmo, losartana"></textarea>
+        <p class="help">Nomes de pessoas, lugares e remédios que aparecem nas conversas. O aplicativo passa a acertar mais essas palavras.</p>
+      </div>
+    </section>
+
+    <section class="set" id="namesSet">
+      <h3>Nomes das vozes</h3>
+      <div class="field" id="names"></div>
+      <p class="help">As vozes são numeradas na ordem em que aparecem na conversa.</p>
+    </section>
+
+    <section class="set">
+      <h3>Idioma falado</h3>
+      <select class="input" id="lang" aria-label="Idioma falado">
+        <option value="pt-BR">Português (Brasil)</option>
+        <option value="pt-PT">Português (Portugal)</option>
+        <option value="es-ES">Espanhol</option>
+        <option value="en-US">Inglês</option>
+      </select>
+    </section>
+
+    <section class="set">
+      <h3>Conversa</h3>
+      <div class="row">
+        <button class="btn" id="btnCopy" type="button">Copiar a conversa</button>
+        <span class="help" id="copyMsg" role="status"></span>
+      </div>
+    </section>
+
+    <p class="fine">O aplicativo ouve sempre que está aberto na tela e pausa quando você sai dele. No modo Simples, quem transforma a fala em texto é o próprio navegador (Google no Chrome, Apple no Safari), por isso precisa de internet. A conversa não fica guardada: ela some quando a página é fechada. Palavras com pontinhos embaixo são as que o aplicativo ouviu com dúvida.</p>
+  </div>
+</dialog>
+
+<script>
+(() => {
+'use strict';
+
+const $ = id => document.getElementById(id);
+const LS_KEY = 'conversa-em-texto.v1';
+const MAX_COLORS = 6;
+const SOLO = 0;                                       // fala sem pessoa identificada (modo Simples)
+const SIZE_MIN = 18, SIZE_MAX = 72, SIZE_STEP = 4;
+const IN_CLAUDE = !!self.claude;                      // aberto como artefato do Claude
+const IS_ANDROID = /Android/i.test(navigator.userAgent || '');
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+/* Abrangência da escuta.
+   gateDb:  quantos dB abaixo da voz mais forte dos últimos minutos uma fala ainda é aceita
+   minConf: confiança média mínima (0 a 1) para uma fala aparecer (modo Vozes)
+   srMin:   confiança mínima no modo Simples, quando o navegador informa esse número */
+const RANGE = {
+  near:   { gateDb: 9,   minConf: 0.5, srMin: 0.45 },
+  normal: { gateDb: 20,  minConf: 0.3, srMin: 0.15 },
+  wide:   { gateDb: 999, minConf: 0,   srMin: 0 }
+};
+const RANGE_HELP = {
+  near: 'Só quem fala junto do celular. Deixa de fora as conversas ao fundo. Indicado para lugar barulhento.',
+  normal: 'Quem está na mesma roda de conversa. Deixa de fora vozes bem distantes.',
+  wide: 'Tenta pegar todas as vozes do ambiente, mesmo as distantes. Pode trazer a conversa dos outros.'
+};
+const UNSURE = 0.6;   // abaixo disso a palavra aparece marcada como duvidosa
+
+/* ---------- Ajustes guardados no aparelho ---------- */
+// mode: 'manual' = modo Simples (reconhecimento do navegador); 'auto' = modo Vozes (Deepgram).
+const defaults = { size: 28, theme: 'auto', lang: 'pt-BR', mode: 'manual', key: '', names: [], range: 'normal', terms: '', mic: '' };
+function loadSettings() {
+  try { return Object.assign({}, defaults, JSON.parse(localStorage.getItem(LS_KEY) || '{}')); }
+  catch (_) { return Object.assign({}, defaults); }
+}
+function saveSettings() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (_) {}
+}
+const settings = loadSettings();
+if (!Array.isArray(settings.names)) settings.names = [];
+if (!RANGE[settings.range]) settings.range = 'normal';
+if (settings.mode !== 'auto') settings.mode = 'manual';
+settings.size = Math.min(SIZE_MAX, Math.max(SIZE_MIN, settings.size | 0 || 28));
+
+/* ---------- Estado ---------- */
+const state = {
+  segments: [],      // falas já confirmadas: {sp, runs, text, t, t2, el}
+  live: [],          // texto ainda sendo reconhecido: [{sp, text}]
+  want: false,       // a escuta está ligada (ou tentando ligar)
+  byUser: false,     // a última tentativa de ligar veio de um toque
+  needTap: false,    // o navegador exigiu um toque para liberar o microfone
+  autoPeople: 0,     // quantas vozes o modo Vozes já encontrou
+  started: false,    // já apareceu alguma fala nesta sessão
+  pinned: true
+};
+
+const el = {
+  status: $('status'), scroller: $('scroller'), list: $('list'),
+  example: $('example'), exampleLines: $('exampleLines'), hint: $('hint'), btnEnd: $('btnEnd'),
+  notice: $('notice'), noticeText: $('noticeText'), noticeAction: $('noticeAction'), noticeClose: $('noticeClose'),
+  btnSettings: $('btnSettings'), btnClear: $('btnClear'), dialog: $('settings'),
+  meter: $('meter'), meterBar: $('meterBar')
+};
+
+/* ---------- Aparência ---------- */
+const root = document.documentElement;
+let themeOverridden = false;
+const hostTheme = root.getAttribute('data-theme');
+function applyTheme() {
+  if (settings.theme === 'auto') {
+    if (themeOverridden) {
+      if (hostTheme) root.setAttribute('data-theme', hostTheme); else root.removeAttribute('data-theme');
+      themeOverridden = false;
+    }
+  } else {
+    root.setAttribute('data-theme', settings.theme);
+    themeOverridden = true;
+  }
+}
+function applySize() { root.style.setProperty('--text', settings.size + 'px'); }
+
+/* ---------- Pessoas (só no modo Vozes) ---------- */
+const colorOf = sp => sp > 0 ? ((sp - 1) % MAX_COLORS) + 1 : 0;
+const nameOf = sp => sp > 0 ? (((settings.names[sp - 1] || '').trim()) || ('Pessoa ' + sp)) : '';
+const isAuto = () => settings.mode === 'auto';
+function noteSpeaker(sp) {
+  if (sp > state.autoPeople) state.autoPeople = sp;
+}
+
+/* ---------- Conversa na tela ---------- */
+// Cada fala é uma lista de trechos {t: texto, u: duvidoso?}.
+function toRuns(content) {
+  const list = typeof content === 'string' ? [{ t: content, u: false }] : (content || []);
+  const out = [];
+  for (const r of list) {
+    const t = String((r && r.t) || '').replace(/\s+/g, ' ').trim();
+    if (t) pushRuns(out, [{ t, u: !!r.u }]);
+  }
+  return out;
+}
+function pushRuns(list, runs) {
+  for (const r of runs) {
+    const k = list.length - 1;
+    if (k >= 0 && list[k].u === r.u) list[k].t += ' ' + r.t; else list.push({ t: r.t, u: r.u });
+  }
+}
+function runsText(runs) { return runs.map(r => r.t).join(' '); }
+function fillP(p, runs) {
+  p.replaceChildren();
+  runs.forEach((r, i) => {
+    if (i) p.append(' ');
+    if (r.u) {
+      const s = document.createElement('span');
+      s.className = 'unsure';
+      s.textContent = r.t;
+      p.append(s);
+    } else {
+      p.append(r.t);
+    }
+  });
+}
+function fmtTime(t) {
+  try { return new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); }
+  catch (_) { return ''; }
+}
+function turnEl(seg, pending) {
+  const a = document.createElement('article');
+  a.className = 'turn sp-' + colorOf(seg.sp) + (pending ? ' pending' : '');
+  const who = document.createElement('div');
+  who.className = 'who';
+  if (seg.sp > 0) {
+    const n = document.createElement('span');
+    n.className = 'name';
+    n.dataset.sp = seg.sp;
+    n.textContent = nameOf(seg.sp);
+    who.append(n);
+  }
+  if (seg.t) {
+    const tm = document.createElement('time');
+    tm.textContent = fmtTime(seg.t);
+    who.append(tm);
+  }
+  const p = document.createElement('p');
+  fillP(p, seg.runs || []);
+  if (who.childNodes.length) a.append(who);
+  a.append(p);
+  return a;
+}
+function lastSeg() { return state.segments[state.segments.length - 1]; }
+function canAppend(sp, now) {
+  const last = lastSeg();
+  return !!last && last.sp === sp && now - last.t2 < 8000 && last.text.length < 500;
+}
+function commit(sp, content, now) {
+  const runs = toRuns(content);
+  if (!runs.length) return;
+  now = now || Date.now();
+  state.started = true;
+  if (canAppend(sp, now)) {
+    const last = lastSeg();
+    pushRuns(last.runs, runs);
+    last.text = runsText(last.runs);
+    last.t2 = now;
+    fillP(last.el.querySelector('p'), last.runs);
+  } else {
+    const seg = { sp, runs: [], text: '', t: now, t2: now };
+    pushRuns(seg.runs, runs);
+    seg.text = runsText(seg.runs);
+    seg.el = turnEl(seg, false);
+    state.segments.push(seg);
+    el.list.append(seg.el);
+  }
+  noteSpeaker(sp);
+  renderLive();
+}
+function setLive(parts) {
+  state.live = (parts || []).filter(p => p && p.text);
+  if (state.live.length) {
+    state.started = true;
+    noteSpeaker(Math.max.apply(null, state.live.map(p => p.sp)));
+  }
+  renderLive();
+}
+function renderLive() {
+  el.list.querySelectorAll('.interim, .turn.pending').forEach(n => n.remove());
+  const now = Date.now();
+  const last = lastSeg();
+  let anchorSp = last && canAppend(last.sp, now) ? last.sp : null;
+  let anchorP = last ? last.el.querySelector('p') : null;
+  for (const part of state.live) {
+    const s = document.createElement('span');
+    s.className = 'interim';
+    if (anchorSp === part.sp && anchorP) {
+      s.textContent = ' ' + part.text;
+      anchorP.append(s);
+    } else {
+      const t = turnEl({ sp: part.sp, runs: [], t: now }, true);
+      s.textContent = part.text;
+      anchorP = t.querySelector('p');
+      anchorP.append(s);
+      el.list.append(t);
+      anchorSp = part.sp;
+    }
+  }
+  refreshEmpty();
+  stick();
+}
+// Exemplo mostrado antes da primeira fala: uma cor só no modo Simples, duas vozes no modo Vozes.
+const EXAMPLE = [[1, 'Pai, o almoço está pronto. Vamos comer?'], [2, 'Já vou. Só quero terminar de ler o jornal.'], [1, 'Tudo bem. Espero o senhor na mesa.']];
+function renderExample() {
+  el.exampleLines.replaceChildren();
+  for (const line of EXAMPLE) {
+    el.exampleLines.append(turnEl({ sp: isAuto() ? line[0] : SOLO, runs: [{ t: line[1], u: false }], t: 0 }, false));
+  }
+}
+function refreshEmpty() {
+  const has = state.segments.length > 0 || state.live.length > 0;
+  el.example.hidden = state.started || has;
+  el.hint.hidden = !(state.started && !has && state.want);
+}
+function renderAll() {
+  el.list.replaceChildren();
+  for (const seg of state.segments) {
+    seg.el = turnEl(seg, false);
+    el.list.append(seg.el);
+  }
+  renderLive();
+}
+function stick() {
+  // Com a tela ainda no exemplo, fica no começo; com conversa, acompanha o fim.
+  if (state.pinned && (state.segments.length || state.live.length)) el.scroller.scrollTop = el.scroller.scrollHeight;
+}
+el.scroller.addEventListener('scroll', () => {
+  const s = el.scroller;
+  state.pinned = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
+  el.btnEnd.hidden = state.pinned;
+});
+el.btnEnd.addEventListener('click', () => {
+  state.pinned = true;
+  el.btnEnd.hidden = true;
+  stick();
+});
+
+/* ---------- Avisos ---------- */
+let noticeTimer = null;
+function notice(text, opts) {
+  opts = opts || {};
+  clearTimeout(noticeTimer);
+  el.noticeText.textContent = text;
+  el.notice.dataset.kind = opts.kind || 'error';
+  if (opts.action) {
+    el.noticeAction.textContent = opts.action;
+    el.noticeAction.onclick = () => { clearNotice(); opts.run(); };
+    el.noticeAction.hidden = false;
+  } else {
+    el.noticeAction.hidden = true;
+    el.noticeAction.onclick = null;
+  }
+  el.notice.hidden = false;
+  if (opts.ms) noticeTimer = setTimeout(clearNotice, opts.ms);
+  stick();
+}
+function clearNotice() {
+  clearTimeout(noticeTimer);
+  el.notice.hidden = true;
+}
+el.noticeClose.addEventListener('click', clearNotice);
+
+const STATUS = { off: 'Parado', on: 'Ouvindo', connecting: 'Conectando…', retry: 'Reconectando…', tap: 'Toque para ouvir', paused: 'Em pausa' };
+function setStatus(s) {
+  el.status.dataset.state = s;
+  el.status.textContent = STATUS[s] || '';
+}
+function updateUI() {
+  el.meter.hidden = !(state.want && isAuto());
+  if (el.meter.hidden) el.meterBar.style.width = '0';
+  refreshEmpty();
+}
+
+/* ---------- Tela sempre ligada enquanto ouve ---------- */
+let wake = null;
+async function wakeOn() {
+  try {
+    if ('wakeLock' in navigator && !wake) {
+      wake = await navigator.wakeLock.request('screen');
+      wake.addEventListener('release', () => { wake = null; });
+    }
+  } catch (_) {}
+}
+function wakeOff() {
+  try { if (wake) wake.release(); } catch (_) {}
+  wake = null;
+}
+
+/* ---------- Mensagens de erro em comum ---------- */
+const RETRY = { action: 'Tentar de novo', run: () => startListening(true) };
+function micBlockedMessage() {
+  let m = 'O microfone não foi liberado. Toque em Tentar de novo e escolha Permitir.';
+  if (IN_CLAUDE) m += ' Dentro do aplicativo do Claude o microfone não funciona: abra este link no Chrome (Android ou computador) ou no Safari (iPhone).';
+  return m;
+}
+// O navegador recusou o microfone sem um toque do usuário: pede um toque e liga em seguida.
+function askTap() {
+  stopListening();
+  state.needTap = true;
+  setStatus('tap');
+  notice('Toque em qualquer lugar da tela para ligar a escuta.', { kind: 'info' });
+}
+document.addEventListener('click', () => {
+  if (!state.needTap) return;
+  state.needTap = false;
+  startListening(true);
+}, true);
+
+/* ====================================================================
+   Modo Simples: reconhecimento de fala do próprio navegador
+   ==================================================================== */
+const speech = { rec: null, sess: null, timer: null, quick: 0 };
+
+function tidy(t) {
+  t = (t || '').replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  t = t.charAt(0).toLocaleUpperCase(settings.lang) + t.slice(1);
+  if (!/[.!?…:;,]$/.test(t)) t += '.';
+  return t;
+}
+// Decide se uma fala do navegador aparece, e se aparece marcada como duvidosa.
+// Muitos navegadores informam confiança 0 (desconhecida): nesse caso a fala sempre aparece.
+function srContent(text, conf) {
+  const t = tidy(text);
+  if (!t) return null;
+  if (conf > 0) {
+    if (conf < RANGE[settings.range].srMin) return null;
+    if (conf < UNSURE) return [{ t, u: true }];
+  }
+  return t;
+}
+// O Chrome do Android às vezes repete o começo da frase a cada resultado
+// ("bom", "bom dia", "bom dia pai"). Aqui ficam só as frases distintas.
+function sameStart(a, b) {
+  const x = a.toLowerCase().split(' '), y = b.toLowerCase().split(' ');
+  const n = Math.min(x.length, y.length);
+  let c = 0;
+  while (c < n && x[c] === y[c]) c++;
+  return c >= Math.max(1, Math.ceil(n * 0.5));
+}
+function collapse(results) {
+  const out = [];
+  for (let i = 0; i < results.length; i++) {
+    const alt = results[i][0];
+    const t = ((alt && alt.transcript) || '').replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    const k = out.length - 1;
+    if (k >= 0 && sameStart(out[k], t)) { if (t.length >= out[k].length) out[k] = t; }
+    else out.push(t);
+  }
+  return out;
+}
+function handleResults(results, from, sess) {
+  if (IS_ANDROID) {
+    const list = collapse(results);
+    while (sess.committed < list.length - 1) commit(SOLO, tidy(list[sess.committed++]));
+    sess.pending = list.length > sess.committed ? list[list.length - 1] : '';
+    const lastR = results.length ? results[results.length - 1] : null;
+    sess.conf = (lastR && lastR[0] && lastR[0].confidence) || 0;
+  } else {
+    let interim = '';
+    for (let i = from; i < results.length; i++) {
+      const r = results[i];
+      const t = (r[0] && r[0].transcript) || '';
+      if (r.isFinal) {
+        const c = srContent(t, r[0] ? r[0].confidence : 0);
+        if (c) commit(SOLO, c);
+      } else {
+        interim += t;
+      }
+    }
+    sess.pending = interim.replace(/\s+/g, ' ').trim();
+    sess.conf = 0;
+  }
+  setLive(sess.pending ? [{ sp: SOLO, text: sess.pending }] : []);
+}
+
+function startSpeechSession() {
+  clearTimeout(speech.timer);
+  speech.timer = null;
+  if (!state.want || speech.rec || isAuto()) return;
+  if (document.hidden) return;                 // volta sozinho quando a tela reaparece
+  const rec = new SR();
+  const sess = { pending: '', conf: 0, committed: 0, t0: Date.now(), neterr: false };
+  rec.lang = settings.lang;
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.maxAlternatives = 1;
+  rec.onstart = () => { if (state.want && !document.hidden) setStatus('on'); };
+  rec.onresult = e => { if (speech.rec === rec && !isAuto()) handleResults(e.results, e.resultIndex, sess); };
+  rec.onerror = e => {
+    const code = e.error;
+    if (code === 'not-allowed' || code === 'service-not-allowed') {
+      if (state.byUser) { stopListening(); notice(micBlockedMessage(), RETRY); }
+      else askTap();
+    } else if (code === 'audio-capture') {
+      stopListening();
+      notice('Não encontrei um microfone neste aparelho.', RETRY);
+    } else if (code === 'language-not-supported') {
+      stopListening();
+      notice('Este navegador não reconhece o idioma escolhido. Troque o idioma em Ajustes.', { action: 'Abrir Ajustes', run: openSettings });
+    } else if (code === 'network') {
+      sess.neterr = true;
+      if (state.want) setStatus('retry');
+    }
+    // 'no-speech' e 'aborted': só recomeça.
+  };
+  rec.onend = () => {
+    if (speech.rec !== rec) return;
+    speech.rec = null;
+    speech.sess = null;
+    if (sess.pending) {
+      const c = srContent(sess.pending, sess.conf);
+      if (c) commit(SOLO, c);
+    }
+    setLive(state.live.filter(p => p.sp !== SOLO));
+    if (!state.want || isAuto()) return;
+    if (document.hidden) return;               // em pausa: recomeça quando a tela voltar
+    speech.quick = Date.now() - sess.t0 < 1500 ? speech.quick + 1 : 0;
+    if (speech.quick >= 8) {
+      stopListening();
+      notice('O reconhecimento de fala parou de responder. Confira a internet.', RETRY);
+      return;
+    }
+    const delay = sess.neterr ? 1500 : Math.min(150 + speech.quick * 300, 2500);
+    speech.timer = setTimeout(startSpeechSession, delay);
+  };
+  speech.rec = rec;
+  speech.sess = sess;
+  try { rec.start(); }
+  catch (_) {
+    speech.rec = null;
+    speech.sess = null;
+    speech.timer = setTimeout(startSpeechSession, 600);
+  }
+}
+
+/* ====================================================================
+   Modo Vozes: Deepgram (modelo treinado para ruído e várias vozes).
+   O áudio vai sem filtro de ruído: limpar o som antes costuma piorar
+   o reconhecimento dos modelos atuais.
+   ==================================================================== */
+const LV_FRAMES = 6000;   // 2 minutos de histórico de volume, em quadros de 20 ms
+const dg = {
+  ws: null, ctx: null, stream: null, src: null, node: null, sink: null,
+  rate: 16000, run: 0, retries: 0, timer: null, everOpen: false, lastSp: 1,
+  variant: 0, okVariant: 0,
+  lv: new Float32Array(LV_FRAMES), lvCount: 0,   // potência do áudio enviado, por quadro
+  hist: [], ref: null                             // volume das falas recentes e a referência de "voz próxima"
+};
+
+// Converte o áudio do microfone para 16 kHz, 16 bits, com filtro passa-baixa
+// (sinc com janela, em várias fases) para não dobrar ruído agudo sobre a voz.
+// Também roda dentro do AudioWorklet, por isso não usa nada de fora.
+function makeDownsampler(inRate, outRate, emit) {
+  var ratio = inRate / outRate;
+  var out = new Int16Array(Math.round(outRate / 10)), len = 0;
+  function put(s) {
+    s = s < -1 ? -1 : s > 1 ? 1 : s;
+    out[len++] = s < 0 ? s * 32768 : s * 32767;
+    if (len === out.length) { emit(out.buffer.slice(0)); len = 0; }
+  }
+  if (ratio < 1.001) {
+    return function (x) { for (var i = 0; i < x.length; i++) put(x[i]); };
+  }
+  var T = 48, P = 32, half = T / 2, fc = 0.42 / ratio;
+  var table = new Float32Array(P * T);
+  for (var p = 0; p < P; p++) {
+    var sum = 0, k;
+    for (k = 0; k < T; k++) {
+      var d = k - (half - 1) - p / P;
+      var s = Math.abs(d) < 1e-9 ? 2 * fc : Math.sin(2 * Math.PI * fc * d) / (Math.PI * d);
+      var w = Math.abs(d) >= half ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * d / half);
+      table[p * T + k] = s * w;
+      sum += s * w;
+    }
+    for (k = 0; k < T; k++) table[p * T + k] /= sum;
+  }
+  var hist = new Float32Array(64), n = -1, nextPos = 0;
+  return function (x) {
+    for (var i = 0; i < x.length; i++) {
+      n++;
+      hist[n & 63] = x[i];
+      while (nextPos + half <= n) {
+        var base = Math.floor(nextPos), ph = Math.round((nextPos - base) * P);
+        if (ph === P) { ph = 0; base++; }
+        var first = base - (half - 1), acc = 0, row = ph * T;
+        for (var j = 0; j < T; j++) {
+          var idx = first + j;
+          if (idx >= 0) acc += hist[idx & 63] * table[row + j];
+        }
+        put(acc);
+        nextPos += ratio;
+      }
+    }
+  };
+}
+const WORKLET_SRC = makeDownsampler.toString() + '\n' +
+  'class Pcm16 extends AudioWorkletProcessor{' +
+  'constructor(o){super();var p=this.port;this.push=makeDownsampler(sampleRate,o.processorOptions.outRate,function(b){p.postMessage(b,[b]);});}' +
+  'process(i){var c=i[0]&&i[0][0];if(c)this.push(c);return true;}}' +
+  'registerProcessor("pcm16",Pcm16);';
+
+function dgLanguage() {
+  return settings.lang === 'es-ES' ? 'es' : settings.lang;
+}
+// Nomes e palavras importantes, enviados ao serviço para ele reconhecer melhor.
+function keyterms() {
+  const seen = new Set(), out = [];
+  let total = 0;
+  for (const raw of String(settings.terms || '').split(/[\n,;]+/)) {
+    const t = raw.replace(/\s+/g, ' ').trim().slice(0, 40);
+    const k = t.toLowerCase();
+    if (!t || seen.has(k)) continue;
+    if (out.length >= 50 || total + t.length > 1200) break;
+    seen.add(k);
+    out.push(t);
+    total += t.length;
+  }
+  return out;
+}
+// Como pedir o microfone conforme a abrangência. O aparelho pode ignorar parte disso.
+//  Perto:  modo de chamada (privilegia quem está junto do aparelho), sem ganho automático.
+//  Normal: som cru, sem ganho automático (preserva a diferença de volume entre perto e longe).
+//  Tudo:   som cru com ganho automático (levanta as vozes distantes).
+function captureConstraints(withDevice) {
+  const a = { channelCount: 1 };
+  if (settings.range === 'near') {
+    a.echoCancellation = true; a.noiseSuppression = true; a.autoGainControl = false; a.voiceIsolation = true;
+  } else if (settings.range === 'wide') {
+    a.echoCancellation = false; a.noiseSuppression = false; a.autoGainControl = true;
+  } else {
+    a.echoCancellation = false; a.noiseSuppression = false; a.autoGainControl = false;
+  }
+  if (withDevice && settings.mic) a.deviceId = { exact: settings.mic };
+  return a;
+}
+function showMeter(power) {
+  const db = 10 * Math.log10(power + 1e-10);
+  el.meterBar.style.width = Math.max(0, Math.min(100, (db + 60) * 2)) + '%';
+}
+// Envia o áudio e guarda o volume de cada quadro de 20 ms, na mesma linha do tempo do serviço.
+function onChunk(buf) {
+  const ws = dg.ws;
+  if (!ws || ws.readyState !== 1) return;
+  ws.send(buf);
+  const pcm = new Int16Array(buf);
+  const f = Math.max(1, Math.round(dg.rate / 50));
+  let peak = 0;
+  for (let i = 0; i + f <= pcm.length; i += f) {
+    let s = 0;
+    for (let j = i; j < i + f; j++) { const v = pcm[j] / 32768; s += v * v; }
+    const p = s / f;
+    dg.lv[dg.lvCount % LV_FRAMES] = p;
+    dg.lvCount++;
+    if (p > peak) peak = p;
+  }
+  showMeter(peak);
+}
+// Volume médio (dB) do trecho entre t0 e t1 segundos do áudio enviado.
+function levelDb(t0, t1) {
+  let a = Math.floor(t0 * 50), b = Math.ceil(t1 * 50);
+  a = Math.max(a, 0, dg.lvCount - LV_FRAMES);
+  b = Math.min(b, dg.lvCount);
+  if (b - a < 1) return null;
+  let s = 0;
+  for (let i = a; i < b; i++) s += dg.lv[i % LV_FRAMES];
+  return 10 * Math.log10(s / (b - a) + 1e-10);
+}
+// Referência de "voz próxima": o volume das falas mais fortes dos últimos 5 minutos.
+function noteLevel(db, now) {
+  dg.hist.push({ db, at: now });
+  const cut = now - 300000;
+  while (dg.hist.length > 400 || (dg.hist.length && dg.hist[0].at < cut)) dg.hist.shift();
+  if (dg.hist.length >= 5) {
+    const v = dg.hist.map(h => h.db).sort((x, y) => x - y);
+    dg.ref = v[Math.min(v.length - 1, Math.floor(v.length * 0.9))];
+  } else {
+    dg.ref = null;
+  }
+}
+function resetLevels() {
+  dg.hist = [];
+  dg.ref = null;
+}
+async function startDeepgram() {
+  const run = ++dg.run;
+  dg.retries = 0;
+  dg.everOpen = false;
+  dg.variant = dg.okVariant;
+  setStatus('connecting');
+  const AC = window.AudioContext || window.webkitAudioContext;
+  let ctx;
+  try { ctx = new AC(); if (ctx.state === 'suspended') ctx.resume().catch(() => {}); } catch (_) {}
+  let stream = null, failure = null, usedFallbackMic = false;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: captureConstraints(true) });
+  } catch (err) {
+    failure = err;
+    if (settings.mic && err && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError')) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: captureConstraints(false) });
+        usedFallbackMic = true;
+      } catch (err2) { failure = err2; }
+    }
+  }
+  if (!stream) {
+    try { if (ctx) ctx.close(); } catch (_) {}
+    if (run !== dg.run) return;
+    if (failure && failure.name === 'NotFoundError') {
+      stopListening();
+      notice('Não encontrei um microfone neste aparelho.', RETRY);
+    } else if (state.byUser) {
+      stopListening();
+      notice(micBlockedMessage(), RETRY);
+    } else {
+      askTap();
+    }
+    return;
+  }
+  if (run !== dg.run || !state.want || !ctx) {
+    stream.getTracks().forEach(t => t.stop());
+    try { if (ctx) ctx.close(); } catch (_) {}
+    return;
+  }
+  if (usedFallbackMic) notice('O microfone escolhido não está conectado. Estou usando o microfone do aparelho.', { kind: 'info', ms: 7000 });
+  dg.ctx = ctx;
+  dg.stream = stream;
+  dg.rate = Math.min(16000, Math.round(ctx.sampleRate));
+  dg.src = ctx.createMediaStreamSource(stream);
+  dg.sink = ctx.createGain();
+  dg.sink.gain.value = 0;
+  dg.sink.connect(ctx.destination);
+  try {
+    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
+    await ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    if (run !== dg.run) return;
+    dg.node = new AudioWorkletNode(ctx, 'pcm16', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, processorOptions: { outRate: dg.rate } });
+    dg.node.port.onmessage = e => onChunk(e.data);
+  } catch (_) {
+    if (run !== dg.run) return;
+    const sp = ctx.createScriptProcessor(4096, 1, 1);
+    const push = makeDownsampler(ctx.sampleRate, dg.rate, onChunk);
+    sp.onaudioprocess = e => push(e.inputBuffer.getChannelData(0));
+    dg.node = sp;
+  }
+  dg.src.connect(dg.node);
+  dg.node.connect(dg.sink);
+  connectDeepgram();
+  // Sem um toque na página, alguns navegadores deixam o áudio parado: pede o toque.
+  setTimeout(() => {
+    if (run !== dg.run || !dg.ctx || dg.ctx.state === 'running') return;
+    dg.ctx.resume().catch(() => {});
+    setTimeout(() => {
+      if (run === dg.run && dg.ctx && dg.ctx.state !== 'running') askTap();
+    }, 600);
+  }, 500);
+}
+function connectDeepgram() {
+  clearTimeout(dg.timer);
+  dg.timer = null;
+  if (!state.want || !dg.ctx || dg.ws) return;
+  const terms = keyterms();
+  // Três formas de pedir, da mais nova para a mais conservadora. Se o serviço
+  // recusar uma, a próxima é tentada antes de avisar que não conectou.
+  const lastVariant = terms.length ? 2 : 1;
+  if (dg.variant > lastVariant) dg.variant = lastVariant;
+  const q = new URLSearchParams({
+    model: 'nova-3', language: dgLanguage(),
+    encoding: 'linear16', sample_rate: String(dg.rate), channels: '1',
+    punctuate: 'true', smart_format: 'true',
+    interim_results: 'true', endpointing: '300'
+  });
+  if (dg.variant === 0) q.set('diarize_model', 'latest'); else q.set('diarize', 'true');
+  if (dg.variant < 2) for (const t of terms) q.append('keyterm', t);
+  let ws;
+  try { ws = new WebSocket('wss://api.deepgram.com/v1/listen?' + q.toString(), ['token', settings.key.trim()]); }
+  catch (_) {
+    stopListening();
+    notice('A chave do Deepgram parece inválida. Confira em Ajustes.', { action: 'Abrir Ajustes', run: openSettings });
+    return;
+  }
+  ws.binaryType = 'arraybuffer';
+  dg.ws = ws;
+  dg.lvCount = 0;
+  const variant = dg.variant;
+  let opened = false;
+  setStatus(dg.everOpen ? 'retry' : 'connecting');
+  ws.onopen = () => {
+    opened = true;
+    dg.everOpen = true;
+    dg.okVariant = variant;
+    dg.retries = 0;
+    if (state.want) setStatus('on');
+    if (variant === 2 && terms.length) {
+      notice('O serviço recusou a lista de palavras importantes. A escuta segue sem ela.', { kind: 'info', ms: 8000 });
+    }
+  };
+  ws.onmessage = ev => {
+    if (dg.ws !== ws || typeof ev.data !== 'string') return;
+    let m;
+    try { m = JSON.parse(ev.data); } catch (_) { return; }
+    onDeepgramMessage(m);
+  };
+  ws.onclose = () => {
+    if (dg.ws !== ws) return;
+    dg.ws = null;
+    for (const p of state.live) commit(p.sp, p.text);
+    setLive([]);
+    if (!state.want) return;
+    if (!opened && !dg.everOpen) {
+      if (variant < lastVariant) {
+        dg.variant = variant + 1;
+        dg.timer = setTimeout(connectDeepgram, 150);
+        return;
+      }
+      stopListening();
+      notice('Não consegui conectar ao serviço de vozes (Deepgram). Confira a chave em Ajustes e a internet.', { action: 'Abrir Ajustes', run: openSettings });
+      return;
+    }
+    if (++dg.retries > 6) {
+      stopListening();
+      notice('A conexão caiu e não voltou. Confira a internet.', RETRY);
+      return;
+    }
+    setStatus('retry');
+    dg.timer = setTimeout(connectDeepgram, Math.min(400 * Math.pow(2, dg.retries), 8000));
+  };
+}
+// Junta as palavras em falas por pessoa, com confiança média e o intervalo de tempo.
+function groupWords(alt) {
+  const words = alt.words || [];
+  if (!words.length) {
+    const t = (alt.transcript || '').trim();
+    return t ? [{ sp: dg.lastSp, runs: [{ t, u: false }], text: t, conf: 1, t0: null, t1: null }] : [];
+  }
+  const out = [];
+  for (const w of words) {
+    const t = w.punctuated_word || w.word || '';
+    if (!t) continue;
+    const sp = (Number.isInteger(w.speaker) ? w.speaker : dg.lastSp - 1) + 1;
+    const c = typeof w.confidence === 'number' ? w.confidence : 1;
+    let g = out[out.length - 1];
+    if (!g || g.sp !== sp) {
+      g = { sp, runs: [], text: '', conf: 0, n: 0, t0: w.start, t1: w.end };
+      out.push(g);
+    }
+    pushRuns(g.runs, [{ t, u: c < UNSURE }]);
+    g.conf += c;
+    g.n++;
+    if (typeof w.end === 'number') g.t1 = w.end;
+  }
+  for (const g of out) {
+    g.conf = g.n ? g.conf / g.n : 1;
+    g.text = runsText(g.runs);
+  }
+  if (out.length) dg.lastSp = out[out.length - 1].sp;
+  return out;
+}
+// A fala entra na conversa? Depende da abrangência: confiança e volume em relação à voz próxima.
+function keepGroup(g, learn) {
+  const r = RANGE[settings.range];
+  const timed = typeof g.t0 === 'number' && typeof g.t1 === 'number';
+  const db = timed ? levelDb(g.t0, g.t1) : null;
+  if (learn && db !== null && g.conf >= 0.6 && g.t1 - g.t0 >= 0.3) noteLevel(db, Date.now());
+  if (g.conf < r.minConf) return false;
+  if (db !== null && dg.ref !== null && db < dg.ref - r.gateDb) return false;
+  return true;
+}
+function onDeepgramMessage(m) {
+  if (m.type === 'Results') {
+    const alt = m.channel && m.channel.alternatives && m.channel.alternatives[0];
+    if (!alt) return;
+    const parts = groupWords(alt);
+    if (m.is_final) {
+      state.live = [];
+      for (const g of parts) if (keepGroup(g, true)) commit(g.sp, g.runs);
+      setLive([]);
+    } else {
+      setLive(parts.filter(g => keepGroup(g, false)).map(g => ({ sp: g.sp, text: g.text })));
+    }
+  } else if (m.type === 'Error') {
+    stopListening();
+    notice('O serviço de vozes recusou o pedido: ' + String(m.description || m.message || 'erro desconhecido').slice(0, 160), RETRY);
+  }
+}
+function stopDeepgram() {
+  dg.run++;
+  clearTimeout(dg.timer);
+  dg.timer = null;
+  const ws = dg.ws;
+  dg.ws = null;
+  if (ws) {
+    try { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'CloseStream' })); ws.close(); } catch (_) {}
+  }
+  try { if (dg.src) dg.src.disconnect(); if (dg.node) dg.node.disconnect(); if (dg.sink) dg.sink.disconnect(); } catch (_) {}
+  if (dg.node && dg.node.port) dg.node.port.onmessage = null;
+  if (dg.node && 'onaudioprocess' in dg.node) dg.node.onaudioprocess = null;
+  if (dg.stream) dg.stream.getTracks().forEach(t => t.stop());
+  try { if (dg.ctx) dg.ctx.close(); } catch (_) {}
+  dg.ctx = dg.stream = dg.src = dg.node = dg.sink = null;
+}
+
+/* ====================================================================
+   A escuta fica ligada sempre que o aplicativo está aberto na tela.
+   Ela pausa quando a página sai da tela e volta sozinha quando reaparece.
+   ==================================================================== */
+function startListening(byUser) {
+  if (state.want) return;
+  clearNotice();
+  state.needTap = false;
+  state.byUser = !!byUser;
+  if (isAuto()) {
+    if (IN_CLAUDE) {
+      setStatus('off');
+      notice('O modo Vozes não conecta por dentro do Claude. Use o modo Simples aqui, ou abra a página hospedada em endereço próprio.', { kind: 'info' });
+      return;
+    }
+    if (!settings.key.trim()) {
+      setStatus('off');
+      notice('O modo Vozes precisa da chave do Deepgram. Cole a chave em Ajustes ou volte para o modo Simples.', { kind: 'info', action: 'Abrir Ajustes', run: openSettings });
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) {
+      setStatus('off');
+      notice('Este navegador não dá acesso ao microfone. Abra a página por um endereço que comece com https.');
+      return;
+    }
+    state.want = true;
+    updateUI();
+    wakeOn();
+    startDeepgram();
+  } else {
+    if (!SR) {
+      setStatus('off');
+      notice('Este navegador não transforma fala em texto. No Android, abra no Chrome. No iPhone, abra no Safari.');
+      return;
+    }
+    // Aberta direto do arquivo, a página pede o microfone a cada pausa: só começa com um toque.
+    if (!byUser && location.protocol === 'file:') { askTap(); return; }
+    state.want = true;
+    speech.quick = 0;
+    setStatus('connecting');
+    updateUI();
+    wakeOn();
+    startSpeechSession();
+  }
+}
+function stopListening() {
+  const wasAuto = !!dg.ctx || !!dg.ws;
+  state.want = false;
+  clearTimeout(speech.timer);
+  speech.timer = null;
+  if (speech.rec) { try { speech.rec.stop(); } catch (_) {} }
+  if (wasAuto) {
+    for (const p of state.live) commit(p.sp, p.text);
+    state.live = [];
+  }
+  stopDeepgram();
+  if (wasAuto) setLive([]);
+  wakeOff();
+  setStatus('off');
+  updateUI();
+}
+// A página saiu da tela: solta o microfone, mas a escuta continua "querida".
+function pauseListening() {
+  clearTimeout(speech.timer);
+  speech.timer = null;
+  if (speech.rec) { try { speech.rec.stop(); } catch (_) {} }
+  if (dg.ctx || dg.ws) {
+    for (const p of state.live) commit(p.sp, p.text);
+    state.live = [];
+    stopDeepgram();
+    setLive([]);
+  }
+  setStatus('paused');
+}
+function resumeListening() {
+  wakeOn();
+  if (isAuto()) {
+    if (!dg.ctx) startDeepgram();
+  } else if (!speech.rec && !speech.timer) {
+    setStatus('connecting');
+    startSpeechSession();
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (state.want) pauseListening();
+    return;
+  }
+  if (state.want) resumeListening();
+  else if (!state.needTap && !el.dialog.open) startListening(false);
+});
+
+/* ---------- Limpar (com desfazer) ---------- */
+el.btnClear.addEventListener('click', () => {
+  if (!state.segments.length && !state.live.length) {
+    notice('A conversa já está vazia.', { kind: 'info', ms: 2500 });
+    return;
+  }
+  const kept = state.segments;
+  state.segments = [];
+  if (speech.sess) speech.sess.pending = '';
+  state.live = [];
+  renderAll();
+  notice('Conversa apagada.', {
+    kind: 'info', ms: 8000, action: 'Desfazer',
+    run: () => { state.segments = kept.concat(state.segments); renderAll(); }
+  });
+});
+
+/* ---------- Ajustes ---------- */
+function renderNames() {
+  const box = $('names');
+  const count = Math.max(2, state.autoPeople);
+  box.replaceChildren();
+  for (let i = 1; i <= count; i++) {
+    const row = document.createElement('div');
+    row.className = 'name-row sp-' + colorOf(i);
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const inp = document.createElement('input');
+    inp.className = 'input';
+    inp.id = 'name' + i;
+    inp.type = 'text';
+    inp.maxLength = 24;
+    inp.autocomplete = 'off';
+    inp.placeholder = 'Pessoa ' + i;
+    inp.setAttribute('aria-label', 'Nome da pessoa ' + i);
+    inp.value = settings.names[i - 1] || '';
+    inp.addEventListener('input', () => {
+      settings.names[i - 1] = inp.value;
+      saveSettings();
+      document.querySelectorAll('.turn .name').forEach(n => { n.textContent = nameOf(Number(n.dataset.sp)); });
+    });
+    row.append(dot, inp);
+    box.append(row);
+  }
+}
+async function refreshMics() {
+  const sel = $('micSel');
+  let list = [];
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+      list = (await navigator.mediaDevices.enumerateDevices())
+        .filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+    }
+  } catch (_) {}
+  sel.replaceChildren(new Option('Padrão do aparelho', ''));
+  list.forEach((d, i) => sel.append(new Option(d.label || ('Microfone ' + (i + 1)), d.deviceId)));
+  if (settings.mic && !list.some(d => d.deviceId === settings.mic)) {
+    sel.append(new Option('Microfone escolhido antes (desconectado)', settings.mic));
+  }
+  sel.value = settings.mic || '';
+  $('micNote').hidden = list.length > 0;
+}
+function syncSettingsUI() {
+  $('sizeOut').textContent = 'Bom dia';
+  $('btnSmaller').disabled = settings.size <= SIZE_MIN;
+  $('btnBigger').disabled = settings.size >= SIZE_MAX;
+  $('rangeNear').checked = settings.range === 'near';
+  $('rangeNormal').checked = settings.range === 'normal';
+  $('rangeWide').checked = settings.range === 'wide';
+  $('rangeHelp').textContent = RANGE_HELP[settings.range];
+  $('rangeManualNote').hidden = isAuto();
+  $('themeAuto').checked = settings.theme === 'auto';
+  $('themeDark').checked = settings.theme === 'dark';
+  $('themeLight').checked = settings.theme === 'light';
+  $('modeManual').checked = !isAuto();
+  $('modeAuto').checked = isAuto();
+  $('autoBox').hidden = !isAuto();
+  $('namesSet').hidden = !isAuto();
+  $('claudeWarn').hidden = !IN_CLAUDE;
+  $('dgKey').value = settings.key;
+  $('terms').value = settings.terms;
+  $('lang').value = settings.lang;
+  $('copyMsg').textContent = '';
+  renderNames();
+  if (isAuto()) refreshMics();
+}
+function openSettings() {
+  syncSettingsUI();
+  try { el.dialog.showModal(); } catch (_) { el.dialog.setAttribute('open', ''); }
+}
+function closeSettings() {
+  try { el.dialog.close(); } catch (_) { el.dialog.removeAttribute('open'); }
+  afterSettings();
+}
+// Ao sair dos Ajustes, a escuta volta a ligar se alguma troca a tiver parado.
+function afterSettings() {
+  if (!state.want && !state.needTap && !document.hidden) startListening(true);
+}
+el.btnSettings.addEventListener('click', openSettings);
+$('btnDone').addEventListener('click', closeSettings);
+el.dialog.addEventListener('click', e => { if (e.target === el.dialog) closeSettings(); });
+el.dialog.addEventListener('cancel', () => { setTimeout(afterSettings, 0); });
+
+function changeSize(d) {
+  settings.size = Math.min(SIZE_MAX, Math.max(SIZE_MIN, settings.size + d));
+  saveSettings();
+  applySize();
+  syncSettingsUI();
+  stick();
+}
+$('btnSmaller').addEventListener('click', () => changeSize(-SIZE_STEP));
+$('btnBigger').addEventListener('click', () => changeSize(SIZE_STEP));
+
+// Modo e abrangência podem ser trocados na tela principal ou em Ajustes.
+const QUICK_MODE = ['qModeManual', 'qModeAuto'], QUICK_RANGE = ['qRangeNear', 'qRangeNormal', 'qRangeWide'];
+function syncQuick() {
+  QUICK_MODE.forEach(id => $(id).setAttribute('aria-pressed', String($(id).dataset.mode === settings.mode)));
+  QUICK_RANGE.forEach(id => $(id).setAttribute('aria-pressed', String($(id).dataset.range === settings.range)));
+}
+function applyRange(v) {
+  if (!RANGE[v]) return;
+  settings.range = v;
+  saveSettings();
+  resetLevels();
+  syncQuick();
+  // Com a escuta ligada, tenta aplicar já no microfone em uso; o filtro de volume vale na hora.
+  try {
+    const track = dg.stream && dg.stream.getAudioTracks()[0];
+    if (track && track.applyConstraints) track.applyConstraints(captureConstraints(false)).catch(() => {});
+  } catch (_) {}
+}
+function applyMode(v, restart) {
+  if (v !== 'manual' && v !== 'auto') return;
+  stopListening();
+  state.needTap = false;
+  clearNotice();
+  settings.mode = v;
+  saveSettings();
+  resetLevels();
+  syncQuick();
+  renderExample();
+  updateUI();
+  if (restart) startListening(true);
+}
+QUICK_RANGE.forEach(id => $(id).addEventListener('click', e => {
+  const v = e.currentTarget.dataset.range;
+  if (v === settings.range) return;
+  applyRange(v);
+  notice(RANGE_HELP[v] + (isAuto() ? '' : ' No modo Simples o efeito é pequeno.'), { kind: 'info', ms: 6000 });
+}));
+QUICK_MODE.forEach(id => $(id).addEventListener('click', e => {
+  const v = e.currentTarget.dataset.mode;
+  if (v === settings.mode) return;
+  applyMode(v, true);
+}));
+['rangeNear', 'rangeNormal', 'rangeWide'].forEach(id => $(id).addEventListener('change', e => {
+  applyRange(e.target.value);
+  $('rangeHelp').textContent = RANGE_HELP[settings.range];
+}));
+['themeAuto', 'themeDark', 'themeLight'].forEach(id => $(id).addEventListener('change', e => {
+  settings.theme = e.target.value;
+  saveSettings();
+  applyTheme();
+}));
+['modeManual', 'modeAuto'].forEach(id => $(id).addEventListener('change', e => {
+  applyMode(e.target.value, false);
+  syncSettingsUI();
+}));
+$('dgKey').addEventListener('input', e => { settings.key = e.target.value.trim(); saveSettings(); });
+$('terms').addEventListener('input', e => { settings.terms = e.target.value; saveSettings(); });
+$('micSel').addEventListener('change', e => {
+  settings.mic = e.target.value;
+  saveSettings();
+  resetLevels();
+  if (isAuto()) stopListening();           // religa com o microfone novo ao sair dos Ajustes
+});
+$('lang').addEventListener('change', e => {
+  stopListening();                         // religa no idioma novo ao sair dos Ajustes
+  settings.lang = e.target.value;
+  saveSettings();
+});
+function transcriptText() {
+  return state.segments.map(s => '[' + fmtTime(s.t) + '] ' + (s.sp > 0 ? nameOf(s.sp) + ': ' : '') + s.text).join('\n');
+}
+$('btnCopy').addEventListener('click', async () => {
+  const msg = $('copyMsg');
+  const text = transcriptText();
+  if (!text) { msg.textContent = 'Ainda não há conversa para copiar.'; return; }
+  try {
+    await navigator.clipboard.writeText(text);
+    msg.textContent = 'Copiado.';
+  } catch (_) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      el.dialog.append(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      msg.textContent = ok ? 'Copiado.' : 'Este navegador não deixou copiar.';
+    } catch (__) {
+      msg.textContent = 'Este navegador não deixou copiar.';
+    }
+  }
+});
+
+/* ---------- Início ---------- */
+function snapshot() {
+  return {
+    started: state.started,
+    autoPeople: state.autoPeople,
+    segments: state.segments.map(s => ({ sp: s.sp, runs: s.runs, text: s.text, t: s.t, t2: s.t2 }))
+  };
+}
+function start(data) {
+  data = data || {};
+  if (Array.isArray(data.segments)) {
+    state.segments = data.segments
+      .filter(s => s && typeof s.text === 'string' && s.sp >= 0)
+      .map(s => {
+        const runs = toRuns(Array.isArray(s.runs) && s.runs.length ? s.runs : s.text);
+        return { sp: s.sp | 0, runs, text: runsText(runs), t: Number(s.t) || Date.now(), t2: Number(s.t2) || 0 };
+      })
+      .filter(s => s.runs.length);
+    state.started = !!data.started || state.segments.length > 0;
+    state.autoPeople = data.autoPeople | 0;
+  }
+  applyTheme();
+  applySize();
+  setStatus('off');
+  syncQuick();
+  renderExample();
+  renderAll();
+  updateUI();
+  if (!document.hidden) startListening(false);   // ouve sozinho ao abrir
+}
+const hot = window.claude && window.claude.hot;
+try { if (hot && hot.snapshot) hot.snapshot(snapshot); } catch (_) {}
+if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+
+// Para testes: permite simular resultados sem microfone.
+window.conversaEmTexto = { state, settings, dg, commit, setLive, handleResults, collapse, onDeepgramMessage, makeDownsampler, onChunk, levelDb, keyterms, captureConstraints, startListening, stopListening };
+})();
+</script>
+</body>
+</html>
