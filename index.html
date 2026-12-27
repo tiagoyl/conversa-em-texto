@@ -7,7 +7,11 @@
 <meta name="claude:search" content="Aplicativo de legenda ao vivo que ouve o microfone e mostra em letras grandes o que está sendo dito. Ele começa a ouvir ao ser aberto e a pessoa lê a conversa na tela, com a opção de mostrar cada voz em uma cor diferente, como em um bate-papo. Tela simples de alto contraste, com fundo claro ou escuro e tamanho de texto ajustável. Também chamado de transcrição ao vivo, fala para texto ou live caption.">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Conversa em texto">
+<meta name="apple-mobile-web-app-title" content="Conversa">
+<meta name="theme-color" id="themeColor" content="#f2f4f6">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
@@ -483,6 +487,14 @@ textarea.input { min-height: 96px; padding: 10px 12px; line-height: 1.35; resize
       </div>
     </section>
 
+    <section class="set" id="installSet" hidden>
+      <h3>Aplicativo na tela inicial</h3>
+      <div class="row" id="installRow" hidden>
+        <button class="btn primary" id="btnInstall" type="button">Instalar aplicativo</button>
+      </div>
+      <p class="help" id="installHelp"></p>
+    </section>
+
     <p class="fine">O aplicativo ouve sempre que está aberto na tela e pausa quando você sai dele. No modo Simples, quem transforma a fala em texto é o próprio navegador (Google no Chrome, Apple no Safari), por isso precisa de internet. A conversa não fica guardada: ela some quando a página é fechada. Palavras com pontinhos embaixo são as que o aplicativo ouviu com dúvida.</p>
   </div>
 </dialog>
@@ -519,7 +531,7 @@ const PAUSE_MS = 1200;   // modo Simples: silêncio a partir do qual a fala segu
 
 /* ---------- Ajustes guardados no aparelho ---------- */
 // mode: 'manual' = modo Simples (reconhecimento do navegador); 'auto' = modo Vozes (Deepgram).
-const defaults = { size: 28, theme: 'auto', lang: 'pt-BR', mode: 'manual', key: '', names: [], range: 'normal', terms: '', mic: '' };
+const defaults = { size: 28, theme: 'auto', lang: 'pt-BR', mode: 'manual', key: '', names: [], range: 'normal', terms: '', mic: '', installAsked: false };
 function loadSettings() {
   try { return Object.assign({}, defaults, JSON.parse(localStorage.getItem(LS_KEY) || '{}')); }
   catch (_) { return Object.assign({}, defaults); }
@@ -568,7 +580,18 @@ function applyTheme() {
     root.setAttribute('data-theme', settings.theme);
     themeOverridden = true;
   }
+  syncThemeColor();
 }
+// A barra de status do celular fica da cor do topo do aplicativo.
+function syncThemeColor() {
+  try {
+    const head = document.querySelector('claude-header');
+    let c = head ? getComputedStyle(head).backgroundColor : '';
+    if (!c || c === 'transparent' || /,\s*0\)$/.test(c)) c = getComputedStyle(root).getPropertyValue('--bg').trim();
+    if (c) $('themeColor').setAttribute('content', c);
+  } catch (_) {}
+}
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeColor); } catch (_) {}
 function applySize() { root.style.setProperty('--text', settings.size + 'px'); }
 
 /* ---------- Pessoas (só no modo Vozes) ---------- */
@@ -1497,6 +1520,7 @@ function syncSettingsUI() {
   $('terms').value = settings.terms;
   $('lang').value = settings.lang;
   $('copyMsg').textContent = '';
+  syncInstallUI();
   renderNames();
   if (isAuto()) refreshMics();
 }
@@ -1650,6 +1674,48 @@ $('btnCopy').addEventListener('click', async () => {
   }
 });
 
+/* ---------- Instalar como aplicativo: ícone na tela inicial e tela cheia ---------- */
+let installEvent = null;      // o navegador avisou que dá para instalar
+function isStandalone() {
+  try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; }
+  catch (_) { return false; }
+}
+function syncInstallUI() {
+  $('installSet').hidden = IN_CLAUDE || isStandalone();
+  $('installRow').hidden = !installEvent;
+  $('installHelp').textContent = installEvent
+    ? 'Coloca o ícone “Conversa” na tela inicial. Por ele o aplicativo abre com um toque, em tela cheia.'
+    : 'No menu do navegador, toque em “Adicionar à tela inicial” ou “Instalar aplicativo”. Pelo ícone, o aplicativo abre com um toque, em tela cheia.';
+}
+async function askInstall() {
+  const ev = installEvent;
+  if (!ev) return;
+  installEvent = null;
+  try { ev.prompt(); await ev.userChoice; } catch (_) {}
+  syncInstallUI();
+}
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  installEvent = e;
+  syncInstallUI();
+  // Oferece uma vez na tela principal; depois a opção fica em Ajustes.
+  if (!settings.installAsked && el.notice.hidden && !el.dialog.open && !isStandalone()) {
+    settings.installAsked = true;
+    saveSettings();
+    notice('Quer colocar este aplicativo na tela inicial? Ele passa a abrir com um toque, em tela cheia.', { kind: 'info', action: 'Instalar', run: askInstall });
+  }
+});
+window.addEventListener('appinstalled', () => {
+  installEvent = null;
+  syncInstallUI();
+  notice('Aplicativo instalado. Procure o ícone “Conversa” na tela inicial.', { kind: 'info', ms: 9000 });
+});
+$('btnInstall').addEventListener('click', askInstall);
+// Guarda a página no aparelho, para o aplicativo abrir mesmo com a internet instável.
+if (!IN_CLAUDE && 'serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(location.protocol)) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+}
+
 /* ---------- Início ---------- */
 function snapshot() {
   return {
@@ -1675,6 +1741,7 @@ function start(data) {
   applySize();
   setStatus('off');
   syncQuick();
+  syncInstallUI();
   renderExample();
   renderAll();
   updateUI();
